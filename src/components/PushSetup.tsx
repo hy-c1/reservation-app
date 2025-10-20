@@ -13,11 +13,11 @@ import {
 
 /**
  * PushSetup
- * - SW を登録して active まで待機
- * - FCM を初期化してデバイストークン取得
- * - フォアグラウンド時も onMessage から OS 通知を出す
+ * - Service Worker（SW）を登録して active まで待機
+ * - Firebase Messaging を初期化してデバイストークンを取得
+ * - フォアグラウンド時も onMessage 経由で OS 通知を出す
  */
-export default function PushSetup(): JSX.Element {
+export default function PushSetup() {
   const [log, setLog] = useState<string[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const add = (m: string) => setLog((p) => [...p, m]);
@@ -29,7 +29,7 @@ export default function PushSetup(): JSX.Element {
       try {
         add("=== Push Setup start ===");
 
-        // 1) ブラウザ対応
+        // 1) ブラウザ対応チェック
         const supported = await isSupported().catch(() => false);
         add(`isSupported: ${supported}`);
         if (!supported) {
@@ -49,10 +49,12 @@ export default function PushSetup(): JSX.Element {
           return;
         }
 
-        // 3) SW 登録 → active まで待つ
+        // 3) Service Worker 登録 → active まで待つ
         add("SW register...");
         const reg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-        add(`SW state: installing? ${!!reg.installing}, waiting? ${!!reg.waiting}, active? ${!!reg.active}`);
+        add(
+          `SW state: installing? ${!!reg.installing}, waiting? ${!!reg.waiting}, active? ${!!reg.active}`
+        );
         const swReg = await waitActive(reg);
         add("SW active OK");
 
@@ -68,7 +70,7 @@ export default function PushSetup(): JSX.Element {
                 appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID!,
               });
 
-        // 5) FCM トークン（active SW を渡すのが重要）
+        // 5) FCM トークンを取得（active SW を渡す）
         const messaging: Messaging = getMessaging(app);
         const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY!;
         if (!vapidKey) {
@@ -89,7 +91,7 @@ export default function PushSetup(): JSX.Element {
         setToken(t);
         add(`✅ device_token: ${t}`);
 
-        // 6) フォアグラウンド受信時 → 明示的に OS 通知を出す
+        // 6) フォアグラウンド受信時（onMessage）に明示通知
         unSubOnMessage = onMessage(messaging, async (payload: MessagePayload) => {
           add(`📥 onMessage (foreground): ${JSON.stringify(payload)}`);
           try {
@@ -103,7 +105,7 @@ export default function PushSetup(): JSX.Element {
           }
         });
 
-        // ※ ここでトークンをサーバーへ保存したい場合は実装
+        // ※ ここでトークンをサーバーへ送る処理を追加してもOK
         // await fetch("/api/save-device-token", { method: "POST", body: JSON.stringify({ token: t }) });
 
       } catch (e) {
@@ -140,8 +142,11 @@ export default function PushSetup(): JSX.Element {
   );
 }
 
-/** reg.active が付くまで待つ（最長 10 秒） */
-function waitActive(reg: ServiceWorkerRegistration, timeoutMs = 10_000): Promise<ServiceWorkerRegistration> {
+/** Service Worker が active になるまで待つ（最長 10 秒） */
+function waitActive(
+  reg: ServiceWorkerRegistration,
+  timeoutMs = 10_000
+): Promise<ServiceWorkerRegistration> {
   if (reg.active) return Promise.resolve(reg);
 
   return new Promise((resolve, reject) => {
