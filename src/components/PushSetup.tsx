@@ -1,16 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { initializeApp, getApps, getApp } from "firebase/app";
-import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
+import { initializeApp, getApps, getApp, FirebaseApp } from "firebase/app";
+import {
+  getMessaging,
+  getToken,
+  isSupported,
+  onMessage,
+  Messaging,
+  MessagePayload,
+} from "firebase/messaging";
 
 /**
  * PushSetup
  * - SW を登録して active まで待機
  * - FCM を初期化してデバイストークン取得
- * - フォアグラウンド（タブが前面）のときも通知を出す（onMessage → SW.showNotification）
+ * - フォアグラウンド時も onMessage から OS 通知を出す
  */
-export default function PushSetup() {
+export default function PushSetup(): JSX.Element {
   const [log, setLog] = useState<string[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const add = (m: string) => setLog((p) => [...p, m]);
@@ -22,7 +29,7 @@ export default function PushSetup() {
       try {
         add("=== Push Setup start ===");
 
-        // 1) ブラウザ対応チェック
+        // 1) ブラウザ対応
         const supported = await isSupported().catch(() => false);
         add(`isSupported: ${supported}`);
         if (!supported) {
@@ -31,7 +38,7 @@ export default function PushSetup() {
         }
 
         // 2) 通知許可
-        let perm = Notification.permission;
+        let perm: NotificationPermission = Notification.permission;
         add(`Notification.permission(before): ${perm}`);
         if (perm === "default") {
           perm = await Notification.requestPermission();
@@ -42,17 +49,15 @@ export default function PushSetup() {
           return;
         }
 
-        // 3) SW を登録 → active になるまで待つ
+        // 3) SW 登録 → active まで待つ
         add("SW register...");
         const reg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-        add(
-          `SW state: installing? ${!!reg.installing}, waiting? ${!!reg.waiting}, active? ${!!reg.active}`
-        );
-        const sw = await waitActive(reg);
+        add(`SW state: installing? ${!!reg.installing}, waiting? ${!!reg.waiting}, active? ${!!reg.active}`);
+        const swReg = await waitActive(reg);
         add("SW active OK");
 
         // 4) Firebase 初期化
-        const app =
+        const app: FirebaseApp =
           getApps().length > 0
             ? getApp()
             : initializeApp({
@@ -63,8 +68,8 @@ export default function PushSetup() {
                 appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID!,
               });
 
-        // 5) FCM トークン取得（※ active SW を渡すのが重要）
-        const messaging = getMessaging(app);
+        // 5) FCM トークン（active SW を渡すのが重要）
+        const messaging: Messaging = getMessaging(app);
         const vapidKey = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY!;
         if (!vapidKey) {
           add("VAPID キーが空です（.env.local の NEXT_PUBLIC_FIREBASE_VAPID_KEY を確認）");
@@ -74,7 +79,7 @@ export default function PushSetup() {
         add("getToken...");
         const t = await getToken(messaging, {
           vapidKey,
-          serviceWorkerRegistration: sw,
+          serviceWorkerRegistration: swReg,
         });
 
         if (!t) {
@@ -84,29 +89,27 @@ export default function PushSetup() {
         setToken(t);
         add(`✅ device_token: ${t}`);
 
-        // 6) フォアグラウンド時の受信 → 明示的に通知を出す
-        //   （通常は前面だと OS 通知は出ない仕様）
-        unSubOnMessage = onMessage(messaging, async (payload) => {
+        // 6) フォアグラウンド受信時 → 明示的に OS 通知を出す
+        unSubOnMessage = onMessage(messaging, async (payload: MessagePayload) => {
           add(`📥 onMessage (foreground): ${JSON.stringify(payload)}`);
           try {
-            const title =
-              payload.notification?.title ?? payload.data?.title ?? "通知";
-            const body =
-              payload.notification?.body ?? payload.data?.body ?? "";
-            // SW 経由で OS 通知を出す
+            const title = payload.notification?.title ?? payload.data?.title ?? "通知";
+            const body = payload.notification?.body ?? payload.data?.body ?? "";
             const ready = await navigator.serviceWorker.ready;
-            ready.showNotification(title, { body });
-          } catch (e: any) {
-            add(`onMessage notify error: ${e?.message || String(e)}`);
+            await ready.showNotification(title, { body });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            add(`onMessage notify error: ${msg}`);
           }
         });
 
-        // 7) ここでサーバーへ保存したい場合は実装
-        // await fetch("/api/save-device-token", { method: "POST", body: JSON.stringify({ token: t }) })
+        // ※ ここでトークンをサーバーへ保存したい場合は実装
+        // await fetch("/api/save-device-token", { method: "POST", body: JSON.stringify({ token: t }) });
 
-      } catch (e: any) {
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
         console.error(e);
-        add(`❌ ${e?.message || String(e)}`);
+        add(`❌ ${msg}`);
       }
     })();
 
@@ -138,10 +141,7 @@ export default function PushSetup() {
 }
 
 /** reg.active が付くまで待つ（最長 10 秒） */
-function waitActive(
-  reg: ServiceWorkerRegistration,
-  timeoutMs = 10_000
-): Promise<ServiceWorkerRegistration> {
+function waitActive(reg: ServiceWorkerRegistration, timeoutMs = 10_000): Promise<ServiceWorkerRegistration> {
   if (reg.active) return Promise.resolve(reg);
 
   return new Promise((resolve, reject) => {
@@ -155,7 +155,7 @@ function waitActive(
       setTimeout(tick, 120);
     };
 
-    const sw = reg.installing || reg.waiting;
+    const sw = reg.installing ?? reg.waiting ?? null;
     sw?.addEventListener("statechange", () => {
       if (reg.active) resolve(reg);
     });
