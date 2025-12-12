@@ -40,3 +40,5 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 service-account.json
+# native migration backup
+src/app_pages_backup/
